@@ -12,6 +12,8 @@ const RED_TEXT: Color = Color::srgb(1.0, 0.5, 0.5);
 
 const SCORE_COLOR: Color = Color::srgb(1.0, 0.5, 0.5);
 
+const SPEED: f32 = 300.;
+
 const GEM_SIZE: f32 = 25.;
 const PLAYER_SIZE: f32 = 100.;
 const MAX_HEALTH: i32 = 3;
@@ -34,7 +36,7 @@ fn main() {
         // which runs at 64 Hz by default
         .add_systems(
             FixedUpdate,
-            (move_player, follow_player, collect_gems)
+            (move_camera, move_player, collect_gems)
                 // `chain`ing systems together runs them in order
                 .chain()
                 .run_if(in_state(GameState::Playing)),
@@ -90,13 +92,42 @@ enum GameState {
     GameOver,
 }
 
+fn move_camera(
+    mut camera_transform: Query<&mut Transform, (With<Camera2d>, Without<Player>)>,
+    time: Res<Time>,
+) {
+    let mut camera = camera_transform.single_mut();
+    camera.translation.x += SPEED * time.delta_secs();
+}
+
 fn move_player(
     keyboard_input: Res<ButtonInput<KeyCode>>,
     mut player_transform: Single<&mut Transform, With<Player>>,
+    camera_query: Query<(&Camera, &GlobalTransform), With<Camera2d>>,
     time: Res<Time>,
 ) {
+    let (camera, camera_transform) = camera_query.single();
+    let viewport_size = camera.logical_viewport_size().unwrap();
+
+    // Get the world coords of the viewport bounds
+    let viewport_bottom_left = camera.viewport_to_world_2d(camera_transform, Vec2::new(0.0, viewport_size.y)).unwrap();
+    let viewport_top_right = camera.viewport_to_world_2d(camera_transform, Vec2::new(viewport_size.x, 0.0)).unwrap();
+
+    // Calculate the world bounds
+    let min_x = viewport_bottom_left.x;
+    let max_x = viewport_top_right.x;
+    let min_y = viewport_bottom_left.y;
+    let max_y = viewport_top_right.y;
+
+    let mut horizontal = 1.0;
     let mut vertical = 0.0;
 
+    if keyboard_input.pressed(KeyCode::ArrowLeft) {
+        horizontal = horizontal * 0.5;
+    }
+    if keyboard_input.pressed(KeyCode::ArrowRight) {
+        horizontal =  horizontal * 2.0;
+    }
     if keyboard_input.pressed(KeyCode::ArrowUp) {
         vertical += 1.0;
     }
@@ -104,25 +135,16 @@ fn move_player(
         vertical -= 1.0;
     }
 
-    let horizontal_speed = 300.0;
-    let vertical_speed = 300.0;
-
     let movement = Vec3::new(
-        horizontal_speed * time.delta_secs(), // constant scroll right
-        vertical * vertical_speed * time.delta_secs(), // up/down input
+        horizontal * SPEED * time.delta_secs(), // constant scroll right
+        vertical * SPEED * time.delta_secs(), // up/down input
         0.0,
     );
 
     player_transform.translation += movement;
-}
 
-fn follow_player(
-    player_transform: Query<&Transform, With<Player>>,
-    mut camera_transform: Query<&mut Transform, (With<Camera2d>, Without<Player>)>,
-) {
-    let player = player_transform.single();
-    let mut camera = camera_transform.single_mut();
-    camera.translation.x = player.translation.x + 200.0; // Look ahead a bit
+    player_transform.translation.x = player_transform.translation.x.clamp(min_x, max_x);
+    player_transform.translation.y = player_transform.translation.y.clamp(min_y, max_y);
 }
 
 fn collect_gems(
@@ -159,16 +181,16 @@ fn setup(mut commands: Commands, asset_server: Res<AssetServer>) {
 
     // Spawn Player
     commands.spawn((
-        Sprite {
-            image: asset_server.load("sprites/rug.png"),
-            custom_size: Some(Vec2::new(PLAYER_SIZE, PLAYER_SIZE)),
-            ..default()
-        },
-        Player,
-        Health {
-            current: MAX_HEALTH,
-            max: MAX_HEALTH,
-        },
+            Sprite {
+                image: asset_server.load("sprites/rug.png"),
+                custom_size: Some(Vec2::new(PLAYER_SIZE, PLAYER_SIZE)),
+                ..default()
+            },
+            Player,
+            Health {
+                current: MAX_HEALTH,
+                max: MAX_HEALTH,
+            },
     ));
 
     // Spawn Gems
@@ -177,18 +199,18 @@ fn setup(mut commands: Commands, asset_server: Res<AssetServer>) {
         let y = rand::random::<f32>() * 400.0 - 200.0;
 
         commands.spawn((
-            Sprite {
-                image: asset_server.load("sprites/gem.png"),
-                custom_size: Some(Vec2::new(GEM_SIZE, GEM_SIZE)),
-                ..default()
-            },
-            Transform {
-                translation: Vec3::new(x, y, 0.0),
-                // scale: Vec3::splat(20.0),
-                ..default()
-            },
-            Gem,
-            Collider,
+                Sprite {
+                    image: asset_server.load("sprites/gem.png"),
+                    custom_size: Some(Vec2::new(GEM_SIZE, GEM_SIZE)),
+                    ..default()
+                },
+                Transform {
+                    translation: Vec3::new(x, y, 0.0),
+                    // scale: Vec3::splat(20.0),
+                    ..default()
+                },
+                Gem,
+                Collider,
         ));
     }
 
@@ -199,85 +221,85 @@ fn setup(mut commands: Commands, asset_server: Res<AssetServer>) {
     // Game Over UI
     commands
         .spawn((
-            // FIXME: This doesn't center! How do I make it work?
-            Node {
-                position_type: PositionType::Absolute,
-                // display: Display::Flex,
-                // width: Val::Percent(100.0),
-                // height: Val::Percent(100.0),
-                // justify_content: JustifyContent::Center,
-                // align_items: AlignItems::Center,
-                top: SCOREBOARD_TEXT_PADDING * 20.0,
-                left: SCOREBOARD_TEXT_PADDING * 20.0,
-                ..default()
-            },
-            Text::new(""), // Empty string -- invisible but we will append to it when the game is over
-            TextFont {
-                font_size: SCOREBOARD_FONT_SIZE,
-                ..default()
-            },
-            TextColor(TEXT_COLOR),
-            GameOverUi,
+                // FIXME: This doesn't center! How do I make it work?
+                Node {
+                    position_type: PositionType::Absolute,
+                    // display: Display::Flex,
+                    // width: Val::Percent(100.0),
+                    // height: Val::Percent(100.0),
+                    // justify_content: JustifyContent::Center,
+                    // align_items: AlignItems::Center,
+                    top: SCOREBOARD_TEXT_PADDING * 20.0,
+                    left: SCOREBOARD_TEXT_PADDING * 20.0,
+                    ..default()
+                },
+                Text::new(""), // Empty string -- invisible but we will append to it when the game is over
+                TextFont {
+                    font_size: SCOREBOARD_FONT_SIZE,
+                    ..default()
+                },
+                TextColor(TEXT_COLOR),
+                GameOverUi,
         ))
-        .with_child((
-            TextSpan::default(),
-            TextFont {
-                font_size: SCOREBOARD_FONT_SIZE * 4.0,
-                ..default()
-            },
-            TextColor(RED_TEXT),
-        ));
+            .with_child((
+                    TextSpan::default(),
+                    TextFont {
+                        font_size: SCOREBOARD_FONT_SIZE * 4.0,
+                        ..default()
+                    },
+                    TextColor(RED_TEXT),
+            ));
 
     // Scoreboard UI
     commands
         .spawn((
-            Text::new("Score: "),
-            TextFont {
-                font_size: SCOREBOARD_FONT_SIZE,
-                ..default()
-            },
-            TextColor(TEXT_COLOR),
-            ScoreboardUi,
-            Node {
-                position_type: PositionType::Absolute,
-                top: SCOREBOARD_TEXT_PADDING,
-                left: SCOREBOARD_TEXT_PADDING,
-                ..default()
-            },
+                Text::new("Score: "),
+                TextFont {
+                    font_size: SCOREBOARD_FONT_SIZE,
+                    ..default()
+                },
+                TextColor(TEXT_COLOR),
+                ScoreboardUi,
+                Node {
+                    position_type: PositionType::Absolute,
+                    top: SCOREBOARD_TEXT_PADDING,
+                    left: SCOREBOARD_TEXT_PADDING,
+                    ..default()
+                },
         ))
         .with_child((
-            TextSpan::default(),
-            TextFont {
-                font_size: SCOREBOARD_FONT_SIZE,
-                ..default()
-            },
-            TextColor(SCORE_COLOR),
+                TextSpan::default(),
+                TextFont {
+                    font_size: SCOREBOARD_FONT_SIZE,
+                    ..default()
+                },
+                TextColor(SCORE_COLOR),
         ));
 
     // Health UI
     commands
         .spawn((
-            Text::new("Health: "),
-            TextFont {
-                font_size: SCOREBOARD_FONT_SIZE,
-                ..default()
-            },
-            TextColor(TEXT_COLOR),
-            HealthUi,
-            Node {
-                position_type: PositionType::Absolute,
-                top: SCOREBOARD_TEXT_PADDING * 10.0,
-                left: SCOREBOARD_TEXT_PADDING,
-                ..default()
-            },
+                Text::new("Health: "),
+                TextFont {
+                    font_size: SCOREBOARD_FONT_SIZE,
+                    ..default()
+                },
+                TextColor(TEXT_COLOR),
+                HealthUi,
+                Node {
+                    position_type: PositionType::Absolute,
+                    top: SCOREBOARD_TEXT_PADDING * 10.0,
+                    left: SCOREBOARD_TEXT_PADDING,
+                    ..default()
+                },
         ))
         .with_child((
-            TextSpan::default(),
-            TextFont {
-                font_size: SCOREBOARD_FONT_SIZE,
-                ..default()
-            },
-            TextColor(GREEN_TEXT),
+                TextSpan::default(),
+                TextFont {
+                    font_size: SCOREBOARD_FONT_SIZE,
+                    ..default()
+                },
+                TextColor(GREEN_TEXT),
         ));
 }
 
